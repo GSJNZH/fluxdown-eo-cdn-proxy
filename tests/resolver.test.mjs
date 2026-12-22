@@ -56,7 +56,7 @@ function parseProxyUrl(proxyUrl) {
   };
 }
 
-function verifyToken(proxyUrl, secret, ttlMinutes) {
+function verifyToken(proxyUrl, secret, ttlMinutes, expectedPrefix = '') {
   const { u, token, payloadB64, sigHex } = parseProxyUrl(proxyUrl);
 
   // 用 Node WebCrypto 等价的 HMAC-SHA256 反向验签
@@ -72,8 +72,16 @@ function verifyToken(proxyUrl, secret, ttlMinutes) {
   assert.ok(payload.exp >= now + ttlMinutes * 60 - 10, 'exp too small');
   assert.ok(payload.exp <= now + ttlMinutes * 60 + 10, 'exp too large');
 
+  // 可选路径前缀：校验后剥掉前缀，再解析目标主机与路径
+  let rawPath = u.pathname.replace(/^\/+/, '');
+  const prefix = String(expectedPrefix || '').replace(/^\/+|\/+$/g, '');
+  if (prefix) {
+    assert.ok(rawPath.startsWith(prefix + '/'), `proxy path should start with prefix ${prefix}/`);
+    rawPath = rawPath.slice(prefix.length + 1);
+  }
+
   // 目标主机与路径绑定在 token 内，防止 token 被换到其他站点/路径复用
-  const m = /^\/([^/]+)(\/.*)?$/.exec(u.pathname);
+  const m = /^([^/]+)(\/.*)?$/.exec(rawPath);
   assert.ok(m, 'proxy path should start with target host');
   assert.equal(payload.h, m[1].toLowerCase(), 'payload.h should bind target host');
   assert.equal(payload.p, m[2] || '/', 'payload.p should bind target path');
@@ -81,7 +89,7 @@ function verifyToken(proxyUrl, secret, ttlMinutes) {
   // 去掉 token 后应能还原出原始目标 URL（且原查询参数顺序不变）
   const params = new URLSearchParams(u.search);
   params.delete('token');
-  const target = 'https://' + u.pathname.replace(/^\/+/, '') + (params.toString() ? '?' + params.toString() : '');
+  const target = 'https://' + rawPath + (params.toString() ? '?' + params.toString() : '');
   return { u, token, payload, target };
 }
 
@@ -102,7 +110,7 @@ test('manifest: 基础字段与 resolver 声明合法', () => {
 
 test('manifest: 设置项只保留劫持链接列表（无正则设置），控件与本地化合法', () => {
   const keys = manifest.settings.map((s) => s.key);
-  assert.deepEqual(keys, ['proxyBase', 'secret', 'hijackLinks', 'maxConnections', 'ttlMinutes']);
+  assert.deepEqual(keys, ['proxyBase', 'proxyPathPrefix', 'secret', 'hijackLinks', 'maxConnections', 'ttlMinutes']);
   assert.equal(keys.includes('patterns'), false);
   assert.equal(JSON.stringify(manifest).includes('正则'), false);
 
@@ -124,6 +132,9 @@ test('manifest: 设置项只保留劫持链接列表（无正则设置），控�
   assert.equal('default' in byKey.secret, false);
   // 代理地址不内置任何默认域名
   assert.equal('default' in byKey.proxyBase, false);
+  assert.equal(byKey.proxyPathPrefix.type, 'string');
+  assert.equal(byKey.proxyPathPrefix.widget, 'text');
+  assert.equal('default' in byKey.proxyPathPrefix, false);
   assert.equal(byKey.hijackLinks.widget, 'textarea');
   assert.equal('default' in byKey.hijackLinks, false);
   assert.equal(byKey.maxConnections.type, 'number');
@@ -387,6 +398,37 @@ test('命中劫持列表时返回 request.maxConnections，默认 4 并钳制到
   // 未命中列表时不返回任何改写，也不带 request 补丁
   const { resolve } = loadResolver(baseSettings({ maxConnections: 2 }));
   assert.equal(resolve({ url: 'https://other.example.org/video.mp4' }), null);
+});
+
+test('路径前缀：可选、规范化首尾斜杠，token 的 h/p 仍只绑定目标主机与路径', () => {
+  const cases = [
+    ['secret-path', 'secret-path'],
+    ['/secret-path/', 'secret-path'],
+    ['a/b', 'a/b'],
+    ['/a/b/', 'a/b'],
+  ];
+  for (const [input, normalized] of cases) {
+    const { resolve } = loadResolver(baseSettings({ proxyPathPrefix: input }));
+    const result = resolve({ url: ORIGIN });
+    assert.ok(result && result.url.startsWith(`https://proxy.example.com/${normalized}/dl-abc123.example-cdn.com/download/?`),
+      `prefix ${input} should appear in proxy url`);
+    const vt = verifyToken(result.url, SECRET, 720, normalized);
+    assert.equal(vt.payload.h, 'dl-abc123.example-cdn.com');
+    assert.equal(vt.payload.p, '/download/', 'token path binding must exclude the route prefix');
+    assert.equal(vt.target, ORIGIN);
+  }
+
+  for (const empty of ['', '   ', '/', null, undefined]) {
+    const { resolve } = loadResolver(baseSettings({ proxyPathPrefix: empty }));
+    const result = resolve({ url: ORIGIN });
+    assert.ok(result.url.startsWith('https://proxy.example.com/dl-abc123.example-cdn.com/download/?'));
+    verifyToken(result.url, SECRET, 720);
+  }
+
+  for (const bad of ['a?b', 'a b', 'a#b', 'https://x', 'a//b', '/a/../b']) {
+    const { resolve } = loadResolver(baseSettings({ proxyPathPrefix: bad }));
+    assert.throws(() => resolve({ url: ORIGIN }), /「路径前缀」格式无效/, `should reject prefix: ${bad}`);
+  }
 });
 
 test('顶层代码可在没有 flux / console 的空白上下文中求值（安装编译检查）', () => {

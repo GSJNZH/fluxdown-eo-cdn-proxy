@@ -186,6 +186,25 @@ assert.equal(res.body, null);
 assert.equal(upstreamRequests[0].method, 'HEAD');
 assert.equal(upstreamRequests[0].url, targetA);
 
+// 10b. 配置 PROXY_PATH_PREFIX：仅接受带指定前缀的路径，其余 404；token 仍绑定目标主机/路径
+for (const prefix of ['secret-path', '/a/b/']) {
+  const norm = prefix.replace(/^\/+|\/+$/g, '');
+  globalThis.env = { PROXY_SECRET: SECRET, PROXY_PATH_PREFIX: prefix };
+  upstreamRequests.length = 0;
+
+  res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tokA}`);
+  assert.equal(res.status, 404, 'missing prefix should be 404');
+
+  res = await dispatch(`https://${PROXY_HOST}/${norm}x/dl-abc123.example-cdn.com/download/?fid=1&token=${tokA}`);
+  assert.equal(res.status, 404, 'prefix must match a full path segment');
+
+  res = await dispatch(`https://${PROXY_HOST}/${norm}/dl-abc123.example-cdn.com/download/?fid=1&token=${tokA}`);
+  assert.equal(res.status, 206);
+  assert.equal(upstreamRequests.length, 1);
+  assert.equal(upstreamRequests[0].url, targetA, 'prefix must be stripped before upstream fetch');
+}
+globalThis.env = { PROXY_SECRET: SECRET };
+
 // 11. 环境变量缺失 → 500 ENV_MISSING（隔离“读环境变量”环节）
 const saved = globalThis.env;
 globalThis.env = {};
@@ -202,4 +221,4 @@ assert.equal(res.status, 502);
 assert.match(await res.text(), /UPSTREAM_ERROR/);
 globalThis.fetch = realFetch;
 
-console.log('All 12 cases passed.');
+console.log('All 13 cases passed.');

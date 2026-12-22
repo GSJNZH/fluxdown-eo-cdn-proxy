@@ -198,6 +198,11 @@
     </div>
 
     <div class="field">
+      <label for="pathPrefix">路径前缀（可选，需与 EdgeOne 环境变量 PROXY_PATH_PREFIX 一致）</label>
+      <input id="pathPrefix" type="text" placeholder="留空表示不使用；建议随机字符串，例如 8f3a9c2e7b1d4f60" spellcheck="false" autocomplete="off">
+    </div>
+
+    <div class="field">
       <label for="secret">HMAC 密钥（需与 EdgeOne 环境变量 PROXY_SECRET 完全一致）</label>
       <div class="secret-box">
         <input id="secret" type="password" placeholder="粘贴 64 位密钥" autocomplete="off" spellcheck="false">
@@ -356,11 +361,16 @@
 
     var rawUrl = $('sourceUrl').value.trim();
     var proxyHost = $('proxyHost').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    var prefixRaw = $('pathPrefix').value.trim();
+    var pathPrefix = prefixRaw.replace(/^\/+|\/+$/g, '');
     var secret = $('secret').value.trim();
     var ttlMin = parseInt($('ttl').value, 10);
 
     if (!rawUrl) return showError('请填写原始下载链接。');
     if (!proxyHost) return showError('请填写代理域名。');
+    if (prefixRaw && !/^[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/.test(pathPrefix)) {
+      return showError('路径前缀格式无效：只能包含字母、数字和 - . _ ~，可用 / 分隔多段，不要带 ? 或 #。');
+    }
     if (!secret) return showError('请填写 HMAC 密钥。');
     if (!ttlMin || ttlMin <= 0) return showError('有效时长不合法。');
 
@@ -403,7 +413,8 @@
       kept.push(seg);
     }
     var rawQuery = kept.join('&');
-    var proxyUrl = 'https://' + proxyHost + '/' + host + target.pathname + '?' + (rawQuery ? rawQuery + '&' : '') + 'token=' + token;
+    var routeBase = 'https://' + proxyHost + (pathPrefix ? '/' + pathPrefix : '');
+    var proxyUrl = routeBase + '/' + host + target.pathname + '?' + (rawQuery ? rawQuery + '&' : '') + 'token=' + token;
 
     $('urlBox').textContent = proxyUrl;
     $('metaHost').textContent = host;
@@ -432,6 +443,7 @@
 
   $('clear').addEventListener('click', function () {
     $('sourceUrl').value = '';
+    $('pathPrefix').value = '';
     $('secret').value = '';
     clearSecret();
     $('remember').checked = true;

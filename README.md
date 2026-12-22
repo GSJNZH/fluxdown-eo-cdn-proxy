@@ -42,6 +42,7 @@
 - 流式回源、透传 `Range` 请求，支持分段下载与断点续传；响应强制 `Cache-Control: private, no-store`。
 - 自由设置最大并发连接数（默认 4），避免触发 EdgeOne 免费版的并发限流。
 - 通过 `identity` 排序尽量避免抢占其他解析器插件；但 FluxDown 的“单解析器绑定”规则仍需了解，见[多插件共存](#多插件共存重要)。
+- 可选**随机路径前缀**（环境变量 `PROXY_PATH_PREFIX`）：只有 `/<前缀>/...` 才会被函数处理，其余返回 404，降低随机扫描命中函数的概率（仅减少暴露面，不是认证机制）。
 
 **不做什么**
 
@@ -58,7 +59,7 @@ FluxDown 开始/恢复下载任务
         │
         ▼
 resolver resolve(ctx)
-        │  读取插件设置：CDN 代理地址 / HMAC 密钥 / 劫持链接列表 / 并发数 / TTL
+        │  读取插件设置：CDN 代理地址 / 路径前缀 / HMAC 密钥 / 劫持链接列表 / 并发数 / TTL
         │  用原始完整 URL 与劫持列表（精确或 * 通配符）匹配
         ├── 未命中 ──────────────▶ 返回 null，FluxDown 按原链接直接下载
         │
@@ -68,7 +69,7 @@ resolver resolve(ctx)
 payload = { jti: 随机标识, exp: 过期时间(Unix 秒), h: 目标主机(小写), p: 目标路径 }
         │
         ▼ 返回改写后的 URL 及 request.maxConnections
-https://<代理域名>/<目标域名><原路径>?<原查询参数（不含旧 token）>&token=<token>
+https://<代理域名>[/<路径前缀>]/<目标域名><原路径>?<原查询参数（不含旧 token）>&token=<token>
         │
         ▼ EdgeOne 边缘函数 eo-cdn-proxy
 检查 token 是否存在 → 读取 env.PROXY_SECRET → HMAC 验签 → 检查 exp
@@ -138,10 +139,12 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    |---|---|---|
    | `PROXY_SECRET` | **Secret** | 必填，必须与 FluxDown 插件里的「HMAC 密钥」完全一致（建议 64 位十六进制） |
    | `ALLOWED_HOSTS` | 普通字符串 | 可选，逗号分隔的域名后缀白名单，例如 `example-cdn.com,example.org`；设置后只允许这些域名及其子域名。留空/不设置则允许任意合规公网域名（仍必须验签） |
+   | `PROXY_PATH_PREFIX` | 普通字符串 | 可选的路由路径前缀，例如 `8f3a9c2e7b1d4f60`（可多段如 `a/b`，不要带 `?` `#`）。设置后只有 `/<前缀>/...` 的请求会被处理，其余返回 404；需与 FluxDown 插件「路径前缀」完全一致。建议使用 16 位以上随机串，不要用业务词 |
 
    **重要**：环境变量保存后必须再点一次**部署**才生效；Secret 类型保存后不可查看，填错只能删除重建再部署。
 4. 添加**触发规则**：例如「HOST 等于 `your-proxy.example.com` → 执行函数 `eo-cdn-proxy`」。如果使用其他匹配方式（如路径匹配），请确保代理域名下的所有路径都会进入该函数。
 5. 触发规则保存后同样按控制台提示部署/生效。
+6. 如果设置了 `PROXY_PATH_PREFIX`，函数只处理 `https://your-proxy.example.com/<前缀>/<目标域名><路径>`；路径不匹配直接返回 `404 Not Found`，不会读取密钥或回源。路径前缀仅影响路由，不会写入 token。
 
 **强烈建议**：如果你的代理只服务固定几个源站，把 `ALLOWED_HOSTS` 设置好（例如只允许你的网盘直链域名）。不要留成任意公网域名后又把代理地址公开，否则即使有 token，也可能被用于访问其他站点（虽然仍需有效 token，但风险更大）。
 
@@ -166,13 +169,14 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 1. **安装 Release 包**：下载本仓库 Releases 里的 `.fxplug` 文件，在 FluxDown 中打开插件开发/安装入口，选择该 `.fxplug` 安装。
 2. **开发模式安装**：FluxDown 的插件页启用开发模式后，选择本项目目录（目录根部有 `manifest.json`）。
-3. **自行打包**：`npm run pack` 后安装生成的 `dist/zz-eo-cdn-proxy@fluxdown-resolver-1.0.0.fxplug`。
+3. **自行打包**：`npm run pack` 后安装生成的 `dist/zz-eo-cdn-proxy@fluxdown-resolver-1.0.2.fxplug`。
 
 **配置插件**（安装后点插件行的齿轮）：
 
 | 设置项 | 填写内容 |
 |---|---|
 | **CDN 代理地址** | 你的代理域名，例如 `your-proxy.example.com` 或 `https://your-proxy.example.com`。不要带路径或查询参数。此项没有默认值，必须自己填写。 |
+| **路径前缀（可选）** | 与 EdgeOne 环境变量 `PROXY_PATH_PREFIX` 一致的路由前缀，例如 `8f3a9c2e7b1d4f60`；首尾斜杠会自动去掉。留空表示不使用前缀。建议随机字符串，不要用业务词。 |
 | **HMAC 密钥** | 与 EdgeOne 环境变量 `PROXY_SECRET` 完全一致的值。`password` 控件，仅保存在本机，不参与配置同步。 |
 | **劫持链接列表** | 每行一条需要走代理的链接；精确匹配（不区分大小写），支持 `*` 通配符，`#` 开头为注释。 |
 | **最大并发连接数** | 默认 `4`（范围 1–16）。EdgeOne 免费版并发过高容易返回 403/503；遇到限流可降到 2–3，或设为 1 强制单连接。 |
@@ -241,8 +245,10 @@ token      = payloadB64 + "." + sigHex
 **代理 URL 格式**：
 
 ```text
-https://<代理域名>/<目标域名><目标路径>?<原查询参数去掉 token>&token=<token>
+https://<代理域名>[/<路径前缀>]/<目标域名><目标路径>?<原查询参数去掉 token>&token=<token>
 ```
+
+- 若配置了路径前缀，代理端应先校验并剥离 `/<路径前缀>`，再解析目标域名与目标路径；token 的 `h`/`p` 只绑定目标主机与目标路径，不包含路径前缀。
 
 - 目标域名从路径第一段提取，必须为合法公网 https 域名；转发时从查询参数中删除 `token`，保留其余参数与编码。
 - 代理端读取密钥：EdgeOne 边缘函数中是**全局对象** `env.PROXY_SECRET`（不是函数第二参数，也不是 `context.env`）。
@@ -256,6 +262,7 @@ https://<代理域名>/<目标域名><目标路径>?<原查询参数去掉 token
 | 500 | `ENV_MISSING: ...` | 未读取到 `PROXY_SECRET`（环境变量未配置或未部署） |
 | 403 | `Malformed token` / `Invalid signature` / `Token expired` / `Malformed payload` | token 格式、签名、有效期校验失败，或旧版 token 缺少 `h`/`p` 绑定 |
 | 403 | `Token target mismatch` | token 中绑定的目标主机/路径与请求 URL 不一致 |
+| 404 | `Not Found` | 配置了 `PROXY_PATH_PREFIX`，但请求路径不以该前缀开头 |
 | 403 | `Target host not allowed` | 目标域名非法、内网地址或被 `ALLOWED_HOSTS` 拒绝 |
 | 502 | `UPSTREAM_ERROR (stage=...)` | 回源失败；`stage` 表示失败阶段，便于排查日志 |
 | 206/200 | 源站响应 | 正常代理 |
@@ -329,6 +336,8 @@ EdgeOne 免费版对同一域名的并发连接较敏感，高并发时边缘节
 7. **免费套餐限制**：EdgeOne 免费版的边缘函数调用次数、CPU 时间、并发和流量均有额度/限制，且可能调整；高并发时可能限流或失败。需要稳定的大流量请参考官方套餐说明。
 8. **合规使用**：仅用于你有权访问、且有权通过代理下载的内容与链接。遵守目的地网站的服务条款、版权与当地法律法规；不要用于盗版、绕过 DRM/付费、入侵、扫描、攻击或任何违法用途。请遵守 EdgeOne 与 FluxDown 的服务协议。
 9. **域名与备案**：使用中国大陆节点时，域名通常需要按法规完成 ICP 备案；海外节点亦须遵守适用法律与平台规则。请自行确认并承担域名、备案、DNS 配置责任。
+13. **路径前缀不是安全边界**：SSL 证书与 CT 日志只公开域名，不包含路径；随机路径前缀可以降低被扫描器直接命中函数的概率，但任何一条代理链接、日志或截图都会暴露它。不要把路径前缀当作密码，核心防护仍是 HMAC token、`h/p` 目标绑定、`ALLOWED_HOSTS` 与短 TTL。
+
 ### 多插件共存（重要）
 
 FluxDown 的解析器插件按 `manifest.json` 的 `match.urls` 匹配。同一条链接同时匹配多个已启用的解析器插件时，引擎**只会为它绑定一个解析器**，而不是依次尝试：
@@ -362,11 +371,11 @@ FluxDown 的解析器插件按 `manifest.json` 的 `match.urls` 匹配。同一�
 
 ```bash
 npm test        # 运行插件单元测试 + EdgeOne 边缘函数模拟测试
-npm run pack    # 生成 dist/zz-eo-cdn-proxy@fluxdown-resolver-1.0.0.fxplug
+npm run pack    # 生成 dist/zz-eo-cdn-proxy@fluxdown-resolver-1.0.2.fxplug
 ```
 
 - 插件测试在模拟的 QuickJS 沙箱（没有 `URL` / `TextEncoder` / `crypto` / `setTimeout`）中加载 `resolver.js`，验证匹配、token 签名、TTL、并发上限、配置错误提示和仓库隐私扫描。
-- 函数测试通过模拟 `addEventListener` / `env` / `fetch` 运行 `edgeone/edge-function.js`，覆盖 401/403/500/502/206、HEAD、Range、ALLOWED_HOSTS、动态域名与响应头清理。
+- 函数测试通过模拟 `addEventListener` / `env` / `fetch` 运行 `edgeone/edge-function.js`，覆盖 401/403/404/500/502/206、HEAD、Range、ALLOWED_HOSTS、`PROXY_PATH_PREFIX`、动态域名与响应头清理。
 
 调试建议：先用 `edgeone/token-generator.html` 生成一条链接手工 `curl` 验证函数；再在 FluxDown 里用 MCP 或界面新建任务观察日志。
 

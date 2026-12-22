@@ -1,7 +1,7 @@
 {
   "identity": "zz-eo-cdn-proxy@fluxdown-resolver",
   "name": "EdgeOne CDN 链接代理",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "当下载链接命中劫持链接列表时，改写为带 HMAC-SHA256 短期 token 的 EdgeOne CDN 代理链接。",
   "resolvers": [
     {
@@ -27,6 +27,23 @@
         "en": {
           "title": "CDN proxy origin",
           "description": "Your own EdgeOne proxy origin, e.g. https://your-proxy.example.com (no path or query). Leave empty to disable rewriting."
+        }
+      },
+      "type": "string",
+      "widget": "text"
+    },
+    {
+      "key": "proxyPathPrefix",
+      "title": "路径前缀（可选）",
+      "description": "可选的路由路径前缀，需与 EdgeOne 边缘函数环境变量 PROXY_PATH_PREFIX 一致（例如 my-secret-path）。只影响访问路径，不参与 token 签名；留空表示不使用前缀。建议使用随机字符串，不要用业务词。",
+      "localizations": {
+        "zh": {
+          "title": "路径前缀（可选）",
+          "description": "可选的路由路径前缀，需与 EdgeOne 边缘函数环境变量 PROXY_PATH_PREFIX 一致（例如 my-secret-path）。只影响访问路径，不参与 token 签名；留空表示不使用前缀。建议使用随机字符串，不要用业务词。"
+        },
+        "en": {
+          "title": "Path prefix (optional)",
+          "description": "Optional routing path prefix; must match the PROXY_PATH_PREFIX environment variable of your EdgeOne edge function (e.g. my-secret-path). It only affects routing and is not part of the token signature; leave empty to disable. A random string is recommended."
         }
       },
       "type": "string",

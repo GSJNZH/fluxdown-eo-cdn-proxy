@@ -7,7 +7,8 @@
 //   3. 环境变量/密钥创建或修改后，必须在控制台点“部署”才会生效
 //
 // URL 形式：
-//   https://your-proxy.example.com/<目标域名><原路径>?<原查询参数>&token=<payloadB64>.<sigHex>
+//   https://your-proxy.example.com[/<路径前缀>]/<目标域名><原路径>?<原查询参数>&token=<payloadB64>.<sigHex>
+// 路径前缀可选：设置环境变量 PROXY_PATH_PREFIX 后，只有 /<前缀>/... 会被处理，其余返回 404。
 
 // 目标域名：默认允许任意公网 https 域名（仍受 HMAC token 保护，不是开放代理）
 // 如果设置了环境变量 ALLOWED_HOSTS（如 "example-cdn.com,example.org" 逗号分隔），
@@ -23,6 +24,12 @@ const UPSTREAM_TIMEOUT = {
   readTimeout: 300000,
   writeTimeout: 300000,
 };
+
+// 可选路径前缀：去掉首尾斜杠；未配置时返回空串（兼容旧链接）
+function normalizePathPrefix(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^\/+|\/+$/g, '');
+}
 
 // 需要透传给源站的请求头（不要透传 Host、token）
 const PASS_HEADERS = [
@@ -110,6 +117,25 @@ async function handleRequest(request) {
 
   try {
     const url = new URL(request.url);
+
+    // ---------- 0. 可选路径前缀 ----------
+    // 只影响路由；路径前缀不参与 token 签名，token 的 h/p 仍绑定目标主机与目标路径。
+    stage = 'parse-prefix';
+    let pathPrefix = '';
+    try {
+      pathPrefix = normalizePathPrefix(env.PROXY_PATH_PREFIX);
+    } catch (err) {
+      pathPrefix = '';
+    }
+    let routePath = url.pathname;
+    if (pathPrefix) {
+      const prefixWithSlash = '/' + pathPrefix;
+      if (routePath === prefixWithSlash || !routePath.startsWith(prefixWithSlash + '/')) {
+        return plain(404, 'Not Found');
+      }
+      routePath = routePath.slice(prefixWithSlash.length); // 仍以 "/" 开头
+    }
+
     const token = url.searchParams.get('token');
     if (!token) return plain(401, 'Missing token');
 
@@ -161,7 +187,7 @@ async function handleRequest(request) {
 
     // ---------- 4. 解析目标域名与剩余路径 ----------
     stage = 'parse-target';
-    const rawPath = url.pathname.replace(/^\/+/, '');
+    const rawPath = routePath.replace(/^\/+/, '');
     const slash = rawPath.indexOf('/');
     const rawTargetHost = (slash === -1 ? rawPath : rawPath.slice(0, slash)).toLowerCase();
     const restPath = slash === -1 ? '/' : rawPath.slice(slash); // 以 / 开头

@@ -9,7 +9,7 @@
 //   token      = payloadB64 + "." + hex(HMAC-SHA256(UTF-8(secret), payloadB64))
 //
 // 代理链接：
-//   <proxyBase>/<目标域名><目标路径>?<原查询参数（去掉 token）>&token=<token>
+//   <proxyBase>[/<路径前缀>]/<目标域名><目标路径>?<原查询参数（去掉 token）>&token=<token>
 
 var EO_HOSTNAME_RE = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 var EO_BLOCKED_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.home.arpa', '.arpa'];
@@ -245,6 +245,20 @@ function eoNormalizeProxyBase(raw) {
   return scheme + '://' + host;
 }
 
+// 可选路径前缀：规范化并校验（去掉首尾斜杠；只允许 URL-safe 字符，可多段）
+function eoNormalizePathPrefix(raw) {
+  var s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  s = s.replace(/^\/+|\/+$/g, '');
+  if (!s) return '';
+  if (!/^[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/.test(s)) return null;
+  var segs = s.split('/');
+  for (var i = 0; i < segs.length; i += 1) {
+    if (segs[i] === '.' || segs[i] === '..') return null;
+  }
+  return s;
+}
+
 function eoEscapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -319,10 +333,15 @@ function resolve(ctx) {
 
   var proxyBaseRaw = typeof settings.proxyBase === 'string' ? settings.proxyBase.trim() : '';
   var proxyBase = eoNormalizeProxyBase(proxyBaseRaw);
+  var prefixRaw = typeof settings.proxyPathPrefix === 'string' ? settings.proxyPathPrefix.trim() : '';
+  var pathPrefix = eoNormalizePathPrefix(prefixRaw);
   var secret = typeof settings.secret === 'string' ? settings.secret.trim() : '';
 
   if (proxyBaseRaw && !proxyBase) {
     throw new Error('「CDN 代理地址」格式无效（应为 https://your-domain.example，不要带路径或查询参数）');
+  }
+  if (prefixRaw && pathPrefix === null) {
+    throw new Error('「路径前缀」格式无效（只能包含字母、数字和 - . _ ~，可用 / 分隔多段，不要带 ? 或 #）');
   }
   if (!proxyBase || !secret) {
     var missing = [];
@@ -344,7 +363,9 @@ function resolve(ctx) {
 
   var tokenInfo = eoCreateToken(secret, ttlMinutes, parsed.host, parsed.path);
   var query = eoStripTokenParam(parsed.query);
-  var proxyUrl = proxyBase + '/' + parsed.host + parsed.path + '?' +
+  // 可选路径前缀（仅用于路由隔离；token 的 h/p 仍绑定目标主机与目标路径）
+  var routeBase = pathPrefix ? proxyBase + '/' + pathPrefix : proxyBase;
+  var proxyUrl = routeBase + '/' + parsed.host + parsed.path + '?' +
     (query ? query + '&' : '') + 'token=' + tokenInfo.token + parsed.hash;
 
   try {
