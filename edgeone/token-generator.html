@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CDN链接生成器</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --panel-2: #0e141c;
+    --line: #223040;
+    --text: #e6edf5;
+    --muted: #8797a8;
+    --accent: #35d0a5;
+    --accent-2: #2f80ed;
+    --danger: #ff6b6b;
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(1200px 500px at 15% -10%, rgba(53, 208, 165, .10), transparent 60%),
+      radial-gradient(900px 420px at 100% 0%, rgba(47, 128, 237, .12), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 48px 16px 64px;
+  }
+  .wrap { width: 100%; max-width: 760px; }
+  header { margin-bottom: 24px; }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 10px;
+  }
+  h1 { margin: 0 0 8px; font-size: 26px; font-weight: 650; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+  .card {
+    background: linear-gradient(180deg, rgba(255,255,255,.02), transparent), var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 22px;
+    margin-top: 16px;
+  }
+
+  .field { margin-bottom: 18px; }
+  .field:last-child { margin-bottom: 0; }
+  .field > label {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 7px;
+  }
+  input[type="text"], input[type="password"], input[type="number"], textarea, select {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 14px;
+    padding: 11px 12px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+    font-family: inherit;
+  }
+  textarea { resize: vertical; min-height: 84px; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; }
+  input:focus, textarea:focus, select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(53, 208, 165, .14);
+  }
+  .row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+  .hint { margin-top: 6px; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+  .secret-box { position: relative; }
+  .secret-box input { padding-right: 44px; }
+  .secret-toggle {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    background: transparent; border: 0; color: var(--muted); cursor: pointer;
+    font-size: 12px; padding: 6px;
+  }
+  .secret-toggle:hover { color: var(--text); }
+
+  .actions { display: flex; gap: 10px; align-items: center; margin-top: 20px; flex-wrap: wrap; }
+  button.primary {
+    background: linear-gradient(135deg, var(--accent), #28a8d8);
+    color: #06211b;
+    border: 0;
+    border-radius: 10px;
+    padding: 11px 18px;
+    font-size: 14px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: filter .15s, transform .05s;
+  }
+  button.primary:hover { filter: brightness(1.06); }
+  button.primary:active { transform: translateY(1px); }
+  button.ghost {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button.ghost:hover { color: var(--text); border-color: #34485c; }
+
+  .remember { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); cursor: pointer; margin-left: auto; }
+  .remember input { accent-color: var(--accent); }
+
+  .error {
+    display: none;
+    margin-top: 16px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 107, 107, .35);
+    background: rgba(255, 107, 107, .08);
+    color: #ffb3b3;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .error.show { display: block; }
+
+  .result { display: none; margin-top: 18px; }
+  .result.show { display: block; }
+  .result-label { font-size: 12px; color: var(--muted); margin-bottom: 7px; display: flex; justify-content: space-between; }
+  .url-box {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.6;
+    word-break: break-all;
+    color: #c8f5e7;
+    max-height: 180px;
+    overflow: auto;
+  }
+  .meta { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  .meta strong { color: var(--text); font-weight: 600; }
+  .copy-btn {
+    margin-top: 12px;
+    background: rgba(53, 208, 165, .12);
+    border: 1px solid rgba(53, 208, 165, .35);
+    color: var(--accent);
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(53, 208, 165, .18); }
+  footer { margin-top: 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">EdgeOne CDN · Token Generator</div>
+    <h1>CDN链接生成器</h1>
+    <p>所有计算都在本机浏览器完成，密钥与链接不会上传到任何服务器。</p>
+  </header>
+
+  <div class="card">
+    <div class="field">
+      <label for="sourceUrl">原始下载链接（支持任意 https 公网域名）</label>
+      <textarea id="sourceUrl" placeholder="https://dl-abc123.example-cdn.com/download/?fid=...&sign=..."></textarea>
+      <div class="hint">仅支持 https；拒绝 localhost / 内网域名 / IP 直连；函数端可用 ALLOWED_HOSTS 收紧白名单</div>
+    </div>
+
+    <div class="row">
+      <div class="field">
+        <label for="proxyHost">代理域名</label>
+        <input id="proxyHost" type="text" placeholder="your-proxy.example.com" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="ttl">有效时长（分钟）</label>
+        <select id="ttl">
+          <option value="5">5 分钟</option>
+          <option value="15" selected>15 分钟</option>
+          <option value="30">30 分钟</option>
+          <option value="60">60 分钟</option>
+          <option value="120">120 分钟</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="secret">HMAC 密钥（需与 EdgeOne 环境变量 PROXY_SECRET 完全一致）</label>
+      <div class="secret-box">
+        <input id="secret" type="password" placeholder="粘贴 64 位密钥" autocomplete="off" spellcheck="false">
+        <button class="secret-toggle" type="button" id="toggleSecret">显示</button>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="primary" type="button" id="generate">生成 CDN 链接</button>
+      <button class="ghost" type="button" id="clear">清空</button>
+      <label class="remember"><input type="checkbox" id="remember" checked> 在本机记住密钥（Cookie + 本地存储）</label>
+    </div>
+
+    <div class="error" id="error"></div>
+
+    <div class="result" id="result">
+      <div class="result-label">
+        <span>CDN 链接</span>
+        <span id="expiry"></span>
+      </div>
+      <div class="url-box" id="urlBox"></div>
+      <div class="meta">
+        <span>目标域名：<strong id="metaHost"></strong></span>
+        <span>jti：<strong id="metaJti"></strong></span>
+      </div>
+      <button class="copy-btn" type="button" id="copyBtn">复制链接</button>
+    </div>
+  </div>
+
+  <footer>
+    提示：token 放在查询参数 <code>token</code> 中，格式为 <code>base64url(payload).hex(HMAC-SHA256)</code>；
+    转发到目标源站时函数会自动移除 token。链接过期后需重新生成。
+    <br>密钥默认保存在本机 Cookie（同时用 localStorage 兜底），下次打开自动填充；公共设备上请取消勾选“记住密钥”或点“清空”。
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var STORAGE_KEY = 'eo-cdn-proxy-secret';
+  var COOKIE_KEY = 'eo_cdn_proxy_secret';
+  var COOKIE_MAX_AGE = 365 * 24 * 60 * 60; // 1 年
+
+  function readCookie(name) {
+    try {
+      var parts = document.cookie ? document.cookie.split('; ') : [];
+      for (var i = 0; i < parts.length; i++) {
+        var eq = parts[i].indexOf('=');
+        if (eq === -1) continue;
+        if (decodeURIComponent(parts[i].slice(0, eq)) === name) {
+          return decodeURIComponent(parts[i].slice(eq + 1));
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  function writeCookie(name, value) {
+    try {
+      // 无 HttpOnly（前端 JS 无法设置 HttpOnly）；仅用于本机静态页面，勿在公共设备使用
+      document.cookie = encodeURIComponent(name) + '=' + encodeURIComponent(value) +
+        '; max-age=' + COOKIE_MAX_AGE + '; path=/; SameSite=Lax';
+      return readCookie(name) === value;
+    } catch (e) { return false; }
+  }
+
+  function deleteCookie(name) {
+    try {
+      document.cookie = encodeURIComponent(name) + '=; max-age=0; path=/; SameSite=Lax';
+    } catch (e) { /* ignore */ }
+  }
+
+  function saveSecret(value) {
+    var cookieOk = writeCookie(COOKIE_KEY, value);
+    try { localStorage.setItem(STORAGE_KEY, value); } catch (e) { /* ignore */ }
+    return cookieOk;
+  }
+
+  function loadSecret() {
+    // Cookie 优先；file:// 下部分浏览器不写 Cookie，回退到 localStorage
+    return readCookie(COOKIE_KEY) || (function () {
+      try { return localStorage.getItem(STORAGE_KEY) || ''; } catch (e) { return ''; }
+    })();
+  }
+
+  function clearSecret() {
+    deleteCookie(COOKIE_KEY);
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+  }
+
+  // 恢复记住的密钥
+  var restored = loadSecret();
+  if (restored) {
+    $('secret').value = restored;
+    $('remember').checked = true;
+  }
+
+  $('toggleSecret').addEventListener('click', function () {
+    var input = $('secret');
+    var isPwd = input.type === 'password';
+    input.type = isPwd ? 'text' : 'password';
+    this.textContent = isPwd ? '隐藏' : '显示';
+  });
+
+  $('remember').addEventListener('change', function () {
+    if (this.checked) {
+      if ($('secret').value) saveSecret($('secret').value);
+    } else {
+      clearSecret();
+    }
+  });
+
+  function showError(msg) {
+    var el = $('error');
+    el.textContent = msg;
+    el.classList.add('show');
+    $('result').classList.remove('show');
+  }
+
+  function clearError() {
+    $('error').classList.remove('show');
+  }
+
+  function b64urlFromBytes(bytes) {
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function bytesToHex(buf) {
+    var bytes = new Uint8Array(buf);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+    return out;
+  }
+
+  async function hmacHex(secret, message) {
+    var enc = new TextEncoder();
+    var key = await crypto.subtle.importKey(
+      'raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+    );
+    var sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
+    return bytesToHex(sig);
+  }
+
+  function randomJti() {
+    var bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return bytesToHex(bytes);
+  }
+
+  $('generate').addEventListener('click', async function () {
+    clearError();
+
+    var rawUrl = $('sourceUrl').value.trim();
+    var proxyHost = $('proxyHost').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    var secret = $('secret').value.trim();
+    var ttlMin = parseInt($('ttl').value, 10);
+
+    if (!rawUrl) return showError('请填写原始下载链接。');
+    if (!proxyHost) return showError('请填写代理域名。');
+    if (!secret) return showError('请填写 HMAC 密钥。');
+    if (!ttlMin || ttlMin <= 0) return showError('有效时长不合法。');
+
+    var target;
+    try {
+      target = new URL(rawUrl);
+    } catch (e) {
+      return showError('原始链接不是合法的 URL。');
+    }
+    if (target.protocol !== 'https:') return showError('原始链接必须是 https。');
+    var host = target.hostname.toLowerCase();
+    var hostRe = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+    var blockedSuffixes = ['.local', '.localhost', '.internal', '.lan', '.home.arpa', '.arpa'];
+    var blocked = blockedSuffixes.some(function (s) {
+      return host === s.slice(1) || host.slice(-s.length) === s;
+    });
+    if (!hostRe.test(host) || blocked) {
+      return showError('不支持的目标域名：' + host + '（仅允许 https 公网域名，不支持 IP / localhost / 内网域名）');
+    }
+
+    // 记住密钥（若勾选）：写入 Cookie，并同步 localStorage 兜底（file:// 下 Cookie 可能不可用）
+    if ($('remember').checked) saveSecret(secret);
+
+    var nowSec = Math.floor(Date.now() / 1000);
+    var payload = { jti: randomJti(), exp: nowSec + ttlMin * 60 };
+    var payloadB64 = b64urlFromBytes(new TextEncoder().encode(JSON.stringify(payload)));
+    var sigHex = await hmacHex(secret, payloadB64);
+    var token = payloadB64 + '.' + sigHex;
+
+    // 拼接代理链接：/<目标域名><原路径>?<原查询>&token=...
+    var search = target.search ? target.search.slice(1) : '';
+    var params = new URLSearchParams(search);
+    params.delete('token');
+    params.set('token', token);
+    var proxyUrl = 'https://' + proxyHost + '/' + host + target.pathname + '?' + params.toString();
+
+    $('urlBox').textContent = proxyUrl;
+    $('metaHost').textContent = host;
+    $('metaJti').textContent = payload.jti;
+    $('expiry').textContent = '到期：' + new Date(payload.exp * 1000).toLocaleString('zh-CN', { hour12: false });
+    $('result').classList.add('show');
+
+    var originalText = $('copyBtn').textContent;
+    $('copyBtn').onclick = async function () {
+      var ok = false;
+      try {
+        await navigator.clipboard.writeText(proxyUrl);
+        ok = true;
+      } catch (e) {
+        var ta = document.createElement('textarea');
+        ta.value = proxyUrl;
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+        document.body.removeChild(ta);
+      }
+      $('copyBtn').textContent = ok ? '已复制' : '复制失败，请手动全选复制';
+      setTimeout(function () { $('copyBtn').textContent = originalText; }, 1500);
+    };
+  });
+
+  $('clear').addEventListener('click', function () {
+    $('sourceUrl').value = '';
+    $('secret').value = '';
+    clearSecret();
+    $('remember').checked = true;
+    clearError();
+    $('result').classList.remove('show');
+  });
+})();
+</script>
+</body>
+</html>

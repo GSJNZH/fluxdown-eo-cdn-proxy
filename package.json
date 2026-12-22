@@ -1,0 +1,12 @@
+{
+  "name": "fluxdown-eo-cdn-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "FluxDown resolver plugin + EdgeOne edge function for HMAC-signed CDN download link proxying.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node tests/resolver.test.mjs && node edgeone/test-edge-function.mjs",
+    "pack": "node scripts/pack.mjs"
+  }
+}

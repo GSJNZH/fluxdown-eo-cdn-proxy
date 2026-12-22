@@ -1,0 +1,106 @@
+{
+  "identity": "zz-eo-cdn-proxy@fluxdown-resolver",
+  "name": "EdgeOne CDN 链接代理",
+  "version": "1.0.0",
+  "description": "当下载链接命中劫持链接列表时，改写为带 HMAC-SHA256 短期 token 的 EdgeOne CDN 代理链接。",
+  "resolvers": [
+    {
+      "match": { "urls": ["http*"] },
+      "entry": "resolver.js",
+      "timeoutMs": 5000
+    }
+  ],
+  "settings": [
+    {
+      "key": "proxyBase",
+      "title": "CDN 代理地址",
+      "description": "你自己的 EdgeOne 代理地址，例如 https://your-proxy.example.com（只填域名部分，不要带路径或查询参数）。留空时不会生成代理链接。",
+      "localizations": {
+        "zh": {
+          "title": "CDN 代理地址",
+          "description": "你自己的 EdgeOne 代理地址，例如 https://your-proxy.example.com（只填域名部分，不要带路径或查询参数）。留空时不会生成代理链接。"
+        },
+        "en": {
+          "title": "CDN proxy origin",
+          "description": "Your own EdgeOne proxy origin, e.g. https://your-proxy.example.com (no path or query). Leave empty to disable rewriting."
+        }
+      },
+      "type": "string",
+      "widget": "text"
+    },
+    {
+      "key": "secret",
+      "title": "HMAC 密钥",
+      "description": "与 EdgeOne 边缘函数环境变量 PROXY_SECRET 完全一致的密钥。仅保存在本机，不参与配置同步，也不会写入日志。",
+      "localizations": {
+        "zh": {
+          "title": "HMAC 密钥",
+          "description": "与 EdgeOne 边缘函数环境变量 PROXY_SECRET 完全一致的密钥。仅保存在本机，不参与配置同步，也不会写入日志。"
+        },
+        "en": {
+          "title": "HMAC secret",
+          "description": "Must match the PROXY_SECRET environment variable of your EdgeOne edge function. Stored locally only, never synced or logged."
+        }
+      },
+      "type": "string",
+      "widget": "password"
+    },
+    {
+      "key": "hijackLinks",
+      "title": "劫持链接列表",
+      "description": "每行一条需要劫持（走代理）的链接，精确匹配（不区分大小写）；支持 * 通配符，例如 https://files.example.com/*；# 开头为注释。未列出的链接不会被改动。",
+      "localizations": {
+        "zh": {
+          "title": "劫持链接列表",
+          "description": "每行一条需要劫持（走代理）的链接，精确匹配（不区分大小写）；支持 * 通配符，例如 https://files.example.com/*；# 开头为注释。未列出的链接不会被改动。"
+        },
+        "en": {
+          "title": "Hijacked link list",
+          "description": "One URL per line to hijack (proxy), matched exactly (case-insensitive). * wildcards are supported, e.g. https://files.example.com/*. Lines starting with # are comments. Links not listed here are left untouched."
+        }
+      },
+      "type": "string",
+      "widget": "textarea"
+    },
+    {
+      "key": "maxConnections",
+      "title": "最大并发连接数",
+      "description": "命中劫持列表的链接最多同时保持的连接数（默认 4）。EdgeOne 免费版在并发过高时会返回 503/403，导致分段下载被降级；设为 1 表示强制单连接。",
+      "localizations": {
+        "zh": {
+          "title": "最大并发连接数",
+          "description": "命中劫持列表的链接最多同时保持的连接数（默认 4）。EdgeOne 免费版在并发过高时会返回 503/403，导致分段下载被降级；设为 1 表示强制单连接。"
+        },
+        "en": {
+          "title": "Max concurrent connections",
+          "description": "Maximum number of simultaneous connections for hijacked links (default 4). The EdgeOne free plan returns 503/403 under high concurrency, which makes FluxDown fall back to a single connection; set to 1 to force single-stream downloads."
+        }
+      },
+      "type": "number",
+      "widget": "number",
+      "min": 1,
+      "max": 16,
+      "default": "4"
+    },
+    {
+      "key": "ttlMinutes",
+      "title": "Token 有效时长（分钟）",
+      "description": "每次任务开始或恢复时都会重新签发 token；默认 720 分钟（12 小时），最大 43200 分钟。",
+      "localizations": {
+        "zh": {
+          "title": "Token 有效时长（分钟）",
+          "description": "每次任务开始或恢复时都会重新签发 token；默认 720 分钟（12 小时），最大 43200 分钟。"
+        },
+        "en": {
+          "title": "Token TTL (minutes)",
+          "description": "A fresh token is issued whenever a task starts or resumes. Default 720 minutes (12 hours), max 43200 minutes."
+        }
+      },
+      "type": "number",
+      "widget": "number",
+      "min": 1,
+      "max": 43200,
+      "default": "720"
+    }
+  ]
+}
