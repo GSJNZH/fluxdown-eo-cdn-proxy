@@ -72,6 +72,12 @@ function verifyToken(proxyUrl, secret, ttlMinutes) {
   assert.ok(payload.exp >= now + ttlMinutes * 60 - 10, 'exp too small');
   assert.ok(payload.exp <= now + ttlMinutes * 60 + 10, 'exp too large');
 
+  // 目标主机与路径绑定在 token 内，防止 token 被换到其他站点/路径复用
+  const m = /^\/([^/]+)(\/.*)?$/.exec(u.pathname);
+  assert.ok(m, 'proxy path should start with target host');
+  assert.equal(payload.h, m[1].toLowerCase(), 'payload.h should bind target host');
+  assert.equal(payload.p, m[2] || '/', 'payload.p should bind target path');
+
   // 去掉 token 后应能还原出原始目标 URL（且原查询参数顺序不变）
   const params = new URLSearchParams(u.search);
   params.delete('token');

@@ -2,7 +2,7 @@
 
 一套可自托管的下载链接代理方案，包含三部分：
 
-1. **FluxDown 解析器插件**（`manifest.json` + `resolver.js`）：当下载链接命中你维护的「劫持链接列表」时，自动改写为带 **HMAC-SHA256 短期 token** 的代理链接；未命中的链接原样下载。
+1. **FluxDown 解析器插件**（`manifest.json` + `resolver.js`）：当下载链接命中你维护的「劫持链接列表」时，自动改写为带 **HMAC-SHA256 短期 token** 的代理链接；未命中的链接原样下载（前提是该链接绑定到本插件，见[多插件共存](#多插件共存重要)）。
 2. **EdgeOne 边缘函数**（`edgeone/edge-function.js`）：部署在腾讯云 EdgeOne（EO）站点上的边缘函数，负责验签、检查过期时间、动态解析目标域名并流式回源。
 3. **本地 CDN 链接生成器**（`edgeone/token-generator.html`）：纯浏览器本地页面，用于手工生成/测试带 token 的代理链接。
 
@@ -41,7 +41,7 @@
 - 目标域名防 SSRF：只允许公网 HTTPS 域名，拒绝 `localhost`、单段主机名、IP 直连及 `.local` / `.lan` / `.internal` / `.home.arpa` / `.arpa` 等内网后缀；还可用 `ALLOWED_HOSTS` 进一步收紧。
 - 流式回源、透传 `Range` 请求，支持分段下载与断点续传；响应强制 `Cache-Control: private, no-store`。
 - 自由设置最大并发连接数（默认 4），避免触发 EdgeOne 免费版的并发限流。
-- 不抢占其他 FluxDown 解析器插件（见[注意事项](#注意事项与安全建议)）。
+- 通过 `identity` 排序尽量避免抢占其他解析器插件；但 FluxDown 的“单解析器绑定”规则仍需了解，见[多插件共存](#多插件共存重要)。
 
 **不做什么**
 
@@ -64,7 +64,8 @@ resolver resolve(ctx)
         │
         ▼ 命中
 本地生成 token = base64url(payload) + "." + hex(HMAC-SHA256(secret, payloadB64))
-payload = { jti: 随机标识, exp: 过期时间(Unix 秒) }
+        │  token 绑定目标主机 h 与路径 p，换域名/换路径都会验签失败
+payload = { jti: 随机标识, exp: 过期时间(Unix 秒), h: 目标主机(小写), p: 目标路径 }
         │
         ▼ 返回改写后的 URL 及 request.maxConnections
 https://<代理域名>/<目标域名><原路径>?<原查询参数（不含旧 token）>&token=<token>
@@ -198,7 +199,7 @@ https://dl-*.example-cdn.com/download/*
 - 整行与**原始完整 URL** 比较（包括查询参数），不区分大小写；`*` 匹配任意长度字符（包括 `/`、`?`、`&` 等）。
 - 只有 `*` 是通配符，`.`、`+`、`?`、`(` 等字符按字面量处理。
 - 只处理 `https://` 链接；`http://`、IP 直连、`localhost` 及内网后缀会被跳过。
-- 列表为空或未命中时插件立即返回 `null`，不计算 token、不写日志、不发请求。
+- 列表为空或未命中时本插件返回 `null`，不计算 token、不写日志、不发请求；FluxDown 会按**原始链接**直接下载（不会转交给其他解析器插件，见[多插件共存](#多插件共存重要)）。
 
 ### 第五步：验证
 
@@ -224,11 +225,18 @@ curl -i "https://your-proxy.example.com/dl-abc123.example-cdn.com/download/?fid=
 **插件设置 `secret`** 必须与代理端读取的密钥一致。生成 token：
 
 ```text
-payload    = JSON({ "jti": 16位十六进制随机串, "exp": Unix秒级过期时间 })
+payload    = JSON({
+  "jti": 16位十六进制随机串,
+  "exp": Unix秒级过期时间,
+  "h":   目标主机（小写，如 dl-abc123.example-cdn.com）,
+  "p":   目标路径（以 / 开头，如 /download/）
+})
 payloadB64 = base64url(UTF-8(JSON.stringify(payload)))   // 去掉末尾 '='
 sigHex     = hex_lowercase(HMAC-SHA256(key=UTF-8(secret), message=UTF-8(payloadB64)))
 token      = payloadB64 + "." + sigHex
 ```
+
+**目标绑定（v1.0.1 起）**：`h` 和 `p` 存在签名保护的 payload 里，代理端必须比较请求路径中提取出的目标主机/路径与 `h`/`p` 是否完全一致，不一致返回 `403 Token target mismatch`；缺少 `h`/`p` 的旧 token 返回 `403 Malformed payload`。这样即使代理链接被转发，对方也不能把域名或路径换成别的站点继续使用你的代理额度。
 
 **代理 URL 格式**：
 
@@ -246,7 +254,8 @@ https://<代理域名>/<目标域名><目标路径>?<原查询参数去掉 token
 |---|---|---|
 | 401 | `Missing token` | URL 没有 `token` 参数 |
 | 500 | `ENV_MISSING: ...` | 未读取到 `PROXY_SECRET`（环境变量未配置或未部署） |
-| 403 | `Malformed token` / `Invalid signature` / `Token expired` / `Malformed payload` | token 格式、签名或有效期校验失败 |
+| 403 | `Malformed token` / `Invalid signature` / `Token expired` / `Malformed payload` | token 格式、签名、有效期校验失败，或旧版 token 缺少 `h`/`p` 绑定 |
+| 403 | `Token target mismatch` | token 中绑定的目标主机/路径与请求 URL 不一致 |
 | 403 | `Target host not allowed` | 目标域名非法、内网地址或被 `ALLOWED_HOSTS` 拒绝 |
 | 502 | `UPSTREAM_ERROR (stage=...)` | 回源失败；`stage` 表示失败阶段，便于排查日志 |
 | 206/200 | 源站响应 | 正常代理 |
@@ -275,6 +284,8 @@ EdgeOne 的 545 表示**边缘函数执行异常**（通常是运行时错误）
 - 用了旧 token 或误用了其他环境/站点的密钥。
 
 建议：重新生成一个 64 位十六进制密钥，在 EO 环境变量里设为 `PROXY_SECRET`，保存→**部署**，然后在 FluxDown 插件设置中粘贴同一个值（前后不要有空格），再重新开始/恢复任务（会重新签发 token）。
+
+**另外**：若返回 403 `Token target mismatch`，说明 token 中绑定的目标主机或路径与 URL 中的不一致。常见于手动改动了代理链接的域名/路径，或插件与边缘函数版本不一致（v1.0.1 起两者都要求 token 带 `h`/`p` 绑定）。请同时更新插件与边缘函数并重新部署，然后重新开始/恢复任务。
 
 ### 3. 返回 403 `Token expired`
 
@@ -312,13 +323,22 @@ EdgeOne 免费版对同一域名的并发连接较敏感，高并发时边缘节
 1. **不要公开你的代理域名、密钥和控制台凭证**。公开仓库只应包含示例域名；部署后的真实域名、`PROXY_SECRET`、Cloudflare/EdgeOne 的 API 凭证等一律不要写进代码、截图或 Issue。
 2. **密钥强度**：`PROXY_SECRET` 至少 32 字节随机数；不要用生日、手机号、简单字符串。怀疑泄露时立即在 EdgeOne 重建环境变量并重新部署，同时更新 FluxDown 插件设置。
 3. **限制目标域名**：强烈建议设置 `ALLOWED_HOSTS`，只允许实际需要的源站域名后缀。即使 token 泄露，也能限制代理不被用于访问其他站点。
-4. **Token 不是加密**：URL 中的 `token` 和原始参数对中间链路和接收方可见；token 只用于证明「该请求由持有密钥的人签发且在有效期内」。不要用它保护高度敏感内容；有效期尽量按需设短。
+4. **Token 不是加密**：URL 中的 `token` 和原始参数对中间链路和接收方可见；token 只用于证明「该请求由持有密钥的人签发且在有效期内」，并绑定目标主机与路径（v1.0.1 起）。查询参数（如 `fid`、`sign`）未纳入签名，拿到代理链接的人仍可修改同一路径下的查询参数；请结合 `ALLOWED_HOSTS` 与较短有效期使用，不要用它保护高度敏感内容。
 5. **本地生成器的 Cookie**：`token-generator.html` 为了便利会把密钥保存在本机 Cookie + localStorage，前端页面无法给 Cookie 加 `HttpOnly`。请只在可信设备使用；公共电脑上取消「记住密钥」或点「清空」，或者直接不用页面、只靠 FluxDown 插件。不要把带真实密钥的页面部署到公网。
 6. **不要使用默认占位域名直接发请求**：`your-proxy.example.com` 只是示例，必须换成你自己的域名。
 7. **免费套餐限制**：EdgeOne 免费版的边缘函数调用次数、CPU 时间、并发和流量均有额度/限制，且可能调整；高并发时可能限流或失败。需要稳定的大流量请参考官方套餐说明。
 8. **合规使用**：仅用于你有权访问、且有权通过代理下载的内容与链接。遵守目的地网站的服务条款、版权与当地法律法规；不要用于盗版、绕过 DRM/付费、入侵、扫描、攻击或任何违法用途。请遵守 EdgeOne 与 FluxDown 的服务协议。
 9. **域名与备案**：使用中国大陆节点时，域名通常需要按法规完成 ICP 备案；海外节点亦须遵守适用法律与平台规则。请自行确认并承担域名、备案、DNS 配置责任。
-10. **多插件共存**：FluxDown 的 resolver 只要 `match.urls` 匹配就会被调用，无法按劫持列表动态决定是否调用。本插件使用 `http*`，所以每个 HTTP 任务都会调用一次 `resolve(ctx)`，但未命中列表时会立即返回 `null`，不产生任何影响。为避免在无人值守的自动选择中抢占其他 resolver 插件（GitHub 加速、音乐解析等），插件 identity 特意以 `zz-` 开头、字典序排后；如果你改成靠前的 identity，请自行评估冲突与站点默认设置。
+### 多插件共存（重要）
+
+FluxDown 的解析器插件按 `manifest.json` 的 `match.urls` 匹配。同一条链接同时匹配多个已启用的解析器插件时，引擎**只会为它绑定一个解析器**，而不是依次尝试：
+
+- **交互式下载**：会弹出插件选择框，由你选择；可按站点记住选择（「设置 → 扩展 → 站点默认」）。
+- **无人值守下载**（RSS、远程派发等）：使用站点默认；没有设置默认时取 `identity` 字典序最小的插件。
+- 本插件使用 `match.urls: ["http*"]` 且 `identity` 以 `zz-` 开头，所以**默认绑定和无人值守选择时通常排在最后**，让位给 GitHub 加速、音乐解析等其他解析器插件。
+- **但这不是“未命中就交给下一个插件”**：一旦某条链接绑定到本插件（你手动选了本插件、把它设成了该站点默认，或它是唯一匹配的解析器），本插件对不在劫持列表的链接会返回 `null`，FluxDown 会按**原始链接**直接下载，**不会再去调用其他解析器插件**。如果你希望某个站点固定由其他插件解析，请在「站点默认」里指定，或在弹窗中选择正确的插件。
+- **为什么不改用拦截器的 `prepare` 阶段？** FluxDown 的 `RequestPatch.url` 明确要求**同主机、同协议**，本插件需要把源站域名改写为自己的代理域名（跨主机），所以必须用 resolver；这是引擎限制下的取舍。
+- 如果无法接受该限制，可以自行把 `manifest.json` 的 `match.urls` 从 `["http*"]` 收窄为只匹配你实际要劫持的源站（例如 `["https://dl-*.example-cdn.com/*"]`），这样就不会与其他插件的匹配范围重叠；代价是每换一个源站都要更新 manifest 并重新安装插件。
 11. **修改规则或环境变量后要部署**：EdgeOne 边缘函数的代码、环境变量、触发规则，以及七层规则，修改后都需要保存并等待生效/部署；必要时在控制台查看状态。
 12. **日志与隐私**：插件日志只记录被改写链接的域名和路径，不输出密钥、token 或完整查询参数；EdgeOne 函数日志可能包含错误堆栈，请勿公开分享包含敏感信息的日志。
 

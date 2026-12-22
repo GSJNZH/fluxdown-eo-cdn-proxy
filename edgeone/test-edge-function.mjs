@@ -1,5 +1,5 @@
 // 本地模拟 EdgeOne 边缘函数运行时，验证 edge-function.js 的逻辑
-// 运行：node test-proxy.mjs（Node 18+，自带 Web Crypto / fetch / Request / Response）
+// 运行：node edgeone/test-edge-function.mjs（Node 18+，自带 Web Crypto / fetch / Request / Response）
 import assert from 'node:assert/strict';
 
 const SECRET = 'unit-test-secret';
@@ -67,48 +67,84 @@ async function sign(payloadB64, secret = SECRET) {
   return Buffer.from(sig).toString('hex');
 }
 
-async function makeToken(payload, secret = SECRET) {
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+async function makeTokenForPayload(payload, secret = SECRET) {
   const payloadB64 = b64url(JSON.stringify(payload));
   return `${payloadB64}.${await sign(payloadB64, secret)}`;
 }
 
-const fresh = () => ({ jti: 'abc', exp: Math.floor(Date.now() / 1000) + 300 });
+// 为原始目标 URL 生成带 h/p 绑定的合法 token
+async function tokenFor(targetUrl, overrides = {}) {
+  const u = new URL(targetUrl);
+  return makeTokenForPayload({
+    jti: 'abc',
+    exp: nowSec() + 300,
+    h: u.hostname.toLowerCase(),
+    p: u.pathname || '/',
+    ...overrides,
+  });
+}
 
 // 1. 无 token → 401
 let res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1`);
 assert.equal(res.status, 401);
 
 // 2. 签名错误 → 403
-res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${b64url(JSON.stringify(fresh()))}.${'0'.repeat(64)}`);
+const targetA = 'https://dl-abc123.example-cdn.com/download/?fid=1';
+const validA = await tokenFor(targetA);
+res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${validA.replace(/.$/, (c) => (c === '0' ? '1' : '0'))}`);
 assert.equal(res.status, 403);
 assert.equal(await res.text(), 'Invalid signature');
 
 // 3. 过期 → 403
-const expired = await makeToken({ jti: 'old', exp: Math.floor(Date.now() / 1000) - 10 });
+const expired = await tokenFor(targetA, { exp: nowSec() - 10 });
 res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${expired}`);
 assert.equal(res.status, 403);
 assert.equal(await res.text(), 'Token expired');
 
-// 4. 非法/内网目标域名 → 403（公网其他域名现在是允许的）
-const tok = await makeToken(fresh());
-for (const badHost of ['localhost', 'foo.local', '127.0.0.1', 'printer.lan', 'bad_host.com']) {
-  res = await dispatch(`https://${PROXY_HOST}/${badHost}/download/?fid=1&token=${tok}`);
-  assert.equal(res.status, 403, `${badHost} should be rejected`);
-}
-res = await dispatch(`https://${PROXY_HOST}/foo.local/download/?fid=1&token=${tok}`);
-assert.equal(await res.text(), 'Target host not allowed');
+// 4. 旧格式 token（没有 h/p 绑定）→ 403 Malformed payload
+const legacy = await makeTokenForPayload({ jti: 'old', exp: nowSec() + 300 });
+res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${legacy}`);
+assert.equal(res.status, 403);
+assert.equal(await res.text(), 'Malformed payload');
 
-// 5. 合法 GET：动态域名 + 删除 token + 保留 fid/sign + Range 透传 + 超时配置
+// 5. token 绑定目标主机和路径：换主机或换路径 → 403 Token target mismatch
+const targetOther = 'https://evil.example.org/download/?fid=1';
+const tokOther = await tokenFor(targetOther);
+res = await dispatch(`https://${PROXY_HOST}/evil.example.org/download/?fid=1&token=${tokOther}`);
+assert.equal(res.status, 206, '绑定目标本身的 token 应可用');
+
+const tokA = await tokenFor(targetA);
+res = await dispatch(`https://${PROXY_HOST}/other.example.org/download/?fid=1&token=${tokA}`);
+assert.equal(res.status, 403);
+assert.equal(await res.text(), 'Token target mismatch');
+
+res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/other-path/?fid=1&token=${tokA}`);
+assert.equal(res.status, 403);
+assert.equal(await res.text(), 'Token target mismatch');
+
+// 6. 非法/内网目标域名 → 403（公网其他域名允许）
+for (const badHost of ['localhost', 'foo.local', '127.0.0.1', 'printer.lan', 'bad_host.com']) {
+  res = await dispatch(`https://${PROXY_HOST}/${badHost}/download/?fid=1&token=${validA}`);
+  assert.equal(res.status, 403, `${badHost} should be rejected`);
+  assert.equal(await res.text(), 'Target host not allowed');
+}
+
+// 7. 合法 GET：动态域名 + 原文删除 token + 保留查询编码（%20、flag） + Range 透传 + 超时配置
 upstreamRequests.length = 0;
+const rawTarget = 'https://dl-abc123.example-cdn.com/download/?fid=1&sign=a%20b&flag';
+const rawToken = await tokenFor(rawTarget);
 res = await dispatch(
-  `https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&sign=abc&token=${tok}`,
+  `https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&sign=a%20b&flag&token=${rawToken}`,
   { headers: { range: 'bytes=0-', 'user-agent': 'probe/1.0' } }
 );
 assert.equal(res.status, 206);
 assert.equal(await res.text(), 'upstream-body');
 assert.equal(upstreamRequests.length, 1);
 const up = upstreamRequests[0];
-assert.equal(up.url, 'https://dl-abc123.example-cdn.com/download/?fid=1&sign=abc');
+assert.equal(up.url, rawTarget, '查询串必须按原始编码转发（%20 不能变成 +，flag 不能补 =）');
+assert.equal(up.timeout.connectTimeout, 5000);
 assert.equal(up.timeout.readTimeout, 300000);
 assert.equal(up.timeout.writeTimeout, 300000);
 assert.equal(up.headers.range, 'bytes=0-');
@@ -121,47 +157,49 @@ assert.equal(res.headers.get('server'), null);
 assert.equal(res.headers.get('etag'), '"abc123"');
 assert.equal(res.headers.get('content-range'), 'bytes 0-12/13');
 
-// 6. 任意公网 https 域名也可代理（动态域名）
-res = await dispatch(`https://${PROXY_HOST}/dl-x9y8.example-cdn.com/download/?fid=2&token=${tok}`);
+// 8. 任意公网 https 域名也可代理（动态域名）
+const targetB = 'https://dl-x9y8.example-cdn.com/download/?fid=2';
+const tokB = await tokenFor(targetB);
+res = await dispatch(`https://${PROXY_HOST}/dl-x9y8.example-cdn.com/download/?fid=2&token=${tokB}`);
 assert.equal(res.status, 206);
-assert.equal(upstreamRequests[1].url, 'https://dl-x9y8.example-cdn.com/download/?fid=2');
+assert.equal(upstreamRequests[1].url, targetB);
 
-res = await dispatch(`https://${PROXY_HOST}/cdn.example.com/files/a%20b.zip?x=1&token=${tok}`);
-assert.equal(res.status, 206);
-assert.equal(upstreamRequests[2].url, 'https://cdn.example.com/files/a%20b.zip?x=1');
-
-// 6b. 配置 ALLOWED_HOSTS 时按后缀白名单收紧
+// 9. 配置 ALLOWED_HOSTS 时按后缀白名单收紧
 globalThis.env = { PROXY_SECRET: SECRET, ALLOWED_HOSTS: 'example-cdn.com, example.org' };
-res = await dispatch(`https://${PROXY_HOST}/cdn.example.com/file.zip?token=${tok}`);
+const blockedTarget = 'https://cdn.example.com/file.zip';
+const blockedTok = await tokenFor(blockedTarget);
+res = await dispatch(`https://${PROXY_HOST}/cdn.example.com/file.zip?token=${blockedTok}`);
 assert.equal(res.status, 403);
-res = await dispatch(`https://${PROXY_HOST}/sub.example.org/file.zip?token=${tok}`);
+assert.equal(await res.text(), 'Target host not allowed');
+
+const allowedTarget = 'https://sub.example.org/file.zip';
+const allowedTok = await tokenFor(allowedTarget);
+res = await dispatch(`https://${PROXY_HOST}/sub.example.org/file.zip?token=${allowedTok}`);
 assert.equal(res.status, 206);
 globalThis.env = { PROXY_SECRET: SECRET };
 
-// 7. HEAD：不崩，正常转发
+// 10. HEAD：不崩，正常转发
 upstreamRequests.length = 0;
-res = await dispatch(
-  `https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tok}`,
-  { method: 'HEAD' }
-);
+res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tokA}`, { method: 'HEAD' });
 assert.equal(res.status, 206);
 assert.equal(res.body, null);
 assert.equal(upstreamRequests[0].method, 'HEAD');
+assert.equal(upstreamRequests[0].url, targetA);
 
-// 8. 环境变量缺失 → 500 ENV_MISSING（隔离“读环境变量”环节）
+// 11. 环境变量缺失 → 500 ENV_MISSING（隔离“读环境变量”环节）
 const saved = globalThis.env;
 globalThis.env = {};
-res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tok}`);
+res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tokA}`);
 assert.equal(res.status, 500);
 assert.match(await res.text(), /ENV_MISSING/);
 globalThis.env = saved;
 
-// 9. 回源抛异常 → 502 UPSTREAM_ERROR（隔离“fetch 回源”环节）
+// 12. 回源抛异常 → 502 UPSTREAM_ERROR（隔离“fetch 回源”环节）
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error('connect timeout'); };
-res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tok}`);
+res = await dispatch(`https://${PROXY_HOST}/dl-abc123.example-cdn.com/download/?fid=1&token=${tokA}`);
 assert.equal(res.status, 502);
 assert.match(await res.text(), /UPSTREAM_ERROR/);
 globalThis.fetch = realFetch;
 
-console.log('All 9 cases passed.');
+console.log('All 12 cases passed.');

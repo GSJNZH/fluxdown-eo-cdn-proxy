@@ -385,17 +385,25 @@
     if ($('remember').checked) saveSecret(secret);
 
     var nowSec = Math.floor(Date.now() / 1000);
-    var payload = { jti: randomJti(), exp: nowSec + ttlMin * 60 };
+    var payload = { jti: randomJti(), exp: nowSec + ttlMin * 60, h: host, p: target.pathname || '/' };
     var payloadB64 = b64urlFromBytes(new TextEncoder().encode(JSON.stringify(payload)));
     var sigHex = await hmacHex(secret, payloadB64);
     var token = payloadB64 + '.' + sigHex;
 
     // 拼接代理链接：/<目标域名><原路径>?<原查询>&token=...
-    var search = target.search ? target.search.slice(1) : '';
-    var params = new URLSearchParams(search);
-    params.delete('token');
-    params.set('token', token);
-    var proxyUrl = 'https://' + proxyHost + '/' + host + target.pathname + '?' + params.toString();
+    // 按原始字符串删除旧 token，保留原查询编码（不把 %20 变成 +、不给 flag 补 =）
+    var rawParts = (target.search ? target.search.slice(1) : '').split('&');
+    var kept = [];
+    for (var i = 0; i < rawParts.length; i++) {
+      var seg = rawParts[i];
+      if (!seg) continue;
+      var eq = seg.indexOf('=');
+      var key = eq === -1 ? seg : seg.slice(0, eq);
+      if (key === 'token') continue;
+      kept.push(seg);
+    }
+    var rawQuery = kept.join('&');
+    var proxyUrl = 'https://' + proxyHost + '/' + host + target.pathname + '?' + (rawQuery ? rawQuery + '&' : '') + 'token=' + token;
 
     $('urlBox').textContent = proxyUrl;
     $('metaHost').textContent = host;

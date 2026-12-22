@@ -5,7 +5,7 @@
 // 注意：顶层代码不能访问 flux / console，所有逻辑都放在 resolve(ctx) 内部。
 //
 // Token 算法（需与代理端校验逻辑一致）：
-//   payloadB64 = base64url(UTF-8(JSON.stringify({ jti, exp })))
+//   payloadB64 = base64url(UTF-8(JSON.stringify({ jti, exp, h, p })))   // h=目标主机, p=目标路径
 //   token      = payloadB64 + "." + hex(HMAC-SHA256(UTF-8(secret), payloadB64))
 //
 // 代理链接：
@@ -285,10 +285,11 @@ function eoStripTokenParam(query) {
   return kept.join('&');
 }
 
-function eoCreateToken(secret, ttlMinutes) {
+function eoCreateToken(secret, ttlMinutes, host, path) {
   var nowSec = Math.floor(Date.now() / 1000);
   var exp = nowSec + ttlMinutes * 60;
-  var payload = { jti: eoRandomHex(8), exp: exp };
+  // h / p 绑定目标主机与路径，防止 token 被换到其他站点复用
+  var payload = { jti: eoRandomHex(8), exp: exp, h: host, p: path };
   var payloadB64 = eoBase64UrlFromBytes(eoUtf8Encode(JSON.stringify(payload)));
   var sigHex = eoHmacSha256Hex(eoUtf8Encode(secret), eoUtf8Encode(payloadB64));
   return { token: payloadB64 + '.' + sigHex, exp: exp };
@@ -341,7 +342,7 @@ function resolve(ctx) {
     maxConnections = Math.floor(Math.min(settings.maxConnections, 16));
   }
 
-  var tokenInfo = eoCreateToken(secret, ttlMinutes);
+  var tokenInfo = eoCreateToken(secret, ttlMinutes, parsed.host, parsed.path);
   var query = eoStripTokenParam(parsed.query);
   var proxyUrl = proxyBase + '/' + parsed.host + parsed.path + '?' +
     (query ? query + '&' : '') + 'token=' + tokenInfo.token + parsed.hash;

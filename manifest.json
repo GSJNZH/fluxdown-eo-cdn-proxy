@@ -1,11 +1,15 @@
 {
   "identity": "zz-eo-cdn-proxy@fluxdown-resolver",
   "name": "EdgeOne CDN 链接代理",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "当下载链接命中劫持链接列表时，改写为带 HMAC-SHA256 短期 token 的 EdgeOne CDN 代理链接。",
   "resolvers": [
     {
-      "match": { "urls": ["http*"] },
+      "match": {
+        "urls": [
+          "http*"
+        ]
+      },
       "entry": "resolver.js",
       "timeoutMs": 5000
     }

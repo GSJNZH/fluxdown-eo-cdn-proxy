@@ -56,6 +56,24 @@ function b64urlToBytes(input) {
   return bytes;
 }
 
+// 按原始字符串删除 token 查询参数，保留其余参数的原始编码（不把 %20 变成 +，不给 flag 补 =）
+function stripTokenParamRaw(search) {
+  let query = search || '';
+  if (query.charAt(0) === '?') query = query.slice(1);
+  if (!query) return '';
+  const parts = query.split('&');
+  const kept = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const seg = parts[i];
+    if (!seg) continue;
+    const eq = seg.indexOf('=');
+    const key = eq === -1 ? seg : seg.slice(0, eq);
+    if (key === 'token') continue;
+    kept.push(seg);
+  }
+  return kept.join('&');
+}
+
 function bytesToHex(buffer) {
   const bytes = new Uint8Array(buffer);
   let out = '';
@@ -134,6 +152,9 @@ async function handleRequest(request) {
     if (!payload || typeof payload.exp !== 'number') {
       return plain(403, 'Malformed payload');
     }
+    if (typeof payload.h !== 'string' || typeof payload.p !== 'string') {
+      return plain(403, 'Malformed payload');
+    }
     if (Date.now() > payload.exp * 1000) {
       return plain(403, 'Token expired');
     }
@@ -172,10 +193,13 @@ async function handleRequest(request) {
       return plain(403, 'Target host not allowed');
     }
 
-    // 转发查询参数，但必须删除 token
-    const forwardParams = new URLSearchParams(url.search);
-    forwardParams.delete('token');
-    const qs = forwardParams.toString();
+    // token 绑定目标主机与路径：防止拿到代理链接的人把域名/路径换成其他站点继续使用额度
+    if (payload.h !== rawTargetHost || payload.p !== restPath) {
+      return plain(403, 'Token target mismatch');
+    }
+
+    // 转发查询参数，但必须删除 token；按原文删除，避免 URLSearchParams 重新编码改变原直链
+    const qs = stripTokenParamRaw(url.search);
     const targetUrl = `https://${rawTargetHost}${restPath}${qs ? `?${qs}` : ''}`;
 
     // ---------- 5. 回源 ----------
