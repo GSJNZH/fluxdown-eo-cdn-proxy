@@ -209,6 +209,8 @@ async function handleRequest(request) {
       if (!allowedRaw || typeof allowedRaw !== 'string') return true;
       const list = allowedRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
       if (!list.length) return true;
+      // 配置 * 表示允许任意合规公网域名（仍受 HMAC token 与 h/p 绑定保护）
+      if (list.indexOf('*') !== -1) return true;
       return list.some((suffix) => {
         const s = suffix.replace(/^\.+/, '');
         return host === s || host.endsWith('.' + s);

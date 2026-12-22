@@ -176,6 +176,15 @@ const allowedTarget = 'https://sub.example.org/file.zip';
 const allowedTok = await tokenFor(allowedTarget);
 res = await dispatch(`https://${PROXY_HOST}/sub.example.org/file.zip?token=${allowedTok}`);
 assert.equal(res.status, 206);
+
+// 9b. ALLOWED_HOSTS = '*' 表示放行任意合规公网域名（但仍拒绝内网/IP）
+globalThis.env = { PROXY_SECRET: SECRET, ALLOWED_HOSTS: '*' };
+const wildcardTarget = 'https://files.example.net/path/a.bin?x=1';
+const wildcardTok = await tokenFor(wildcardTarget);
+res = await dispatch(`https://${PROXY_HOST}/files.example.net/path/a.bin?x=1&token=${wildcardTok}`);
+assert.equal(res.status, 206, 'wildcard ALLOWED_HOSTS should allow public host');
+res = await dispatch(`https://${PROXY_HOST}/127.0.0.1/path/a.bin?token=${wildcardTok}`);
+assert.equal(res.status, 403, 'wildcard ALLOWED_HOSTS must still reject IP');
 globalThis.env = { PROXY_SECRET: SECRET };
 
 // 10. HEAD：不崩，正常转发

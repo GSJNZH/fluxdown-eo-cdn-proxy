@@ -138,7 +138,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    | 变量名 | 类型 | 说明 |
    |---|---|---|
    | `PROXY_SECRET` | **Secret** | 必填，必须与 FluxDown 插件里的「HMAC 密钥」完全一致（建议 64 位十六进制） |
-   | `ALLOWED_HOSTS` | 普通字符串 | 可选，逗号分隔的域名后缀白名单，例如 `example-cdn.com,example.org`；设置后只允许这些域名及其子域名。留空/不设置则允许任意合规公网域名（仍必须验签） |
+   | `ALLOWED_HOSTS` | 普通字符串 | 可选，逗号分隔的域名后缀白名单，例如 `example-cdn.com,example.org`；设置后只允许这些域名及其子域名。留空/不设置或填 `*` 则允许任意合规公网域名（仍必须验签并匹配 token 的 `h`/`p`） |
    | `PROXY_PATH_PREFIX` | 普通字符串 | 可选的路由路径前缀，例如 `8f3a9c2e7b1d4f60`（可多段如 `a/b`，不要带 `?` `#`）。配合下方触发规则，只有 `/<前缀>/...` 的请求会进入函数；需与 FluxDown 插件「路径前缀」完全一致。建议使用 16 位以上随机串，不要用业务词 |
 
    **重要**：环境变量保存后必须再点一次**部署**才生效；Secret 类型保存后不可查看，填错只能删除重建再部署。
